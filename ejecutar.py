@@ -1,22 +1,9 @@
-"""Ejecutor del lenguaje esotérico.
-
-Lee un programa escrito en el lenguaje esotérico (el que genera main.py),
-lo traduce a instrucciones ejecutables y lo corre.
-
-Uso:
-    python ejecutar.py programa.eso
-    python ejecutar.py programa.eso --ver-python   # muestra también la traducción
-    python main.py ejemplo.py | python ejecutar.py -   # lee desde la entrada estándar
-"""
-
 from pathlib import Path
 import re
 import sys
 import traceback
 
 
-# Palabras del lenguaje esotérico que equivalen a una palabra de Python
-# dentro de las expresiones.
 PALABRAS = {
     "gritar": "print",
     "rango": "range",
@@ -33,7 +20,6 @@ _PATRON_EXPRESION = re.compile(
     rf"({_CADENA})|(?<![\w.])({'|'.join(PALABRAS)})(?!\w)"
 )
 
-# Funciones disponibles para los programas esotéricos.
 FUNCIONES_PERMITIDAS = {
     "print": print,
     "range": range,
@@ -52,13 +38,21 @@ FUNCIONES_PERMITIDAS = {
 
 
 def traducir_expresion(texto: str) -> str:
-
     def reemplazo(coincidencia):
         if coincidencia.group(1):
             return coincidencia.group(1)
         return PALABRAS[coincidencia.group(2)]
 
     return _PATRON_EXPRESION.sub(reemplazo, texto)
+
+
+def _dentro_de_ciclo(pila: list[dict]) -> bool:
+    for bloque in reversed(pila):
+        if bloque["tipo"] in ("mientras", "para"):
+            return True
+        if bloque["tipo"] in ("funcion", "clase"):
+            return False
+    return False
 
 
 def traducir(fuente: str) -> tuple[str, list[int]]:
@@ -97,6 +91,17 @@ def traducir(fuente: str) -> tuple[str, list[int]]:
             condicion = traducir_expresion(resto[: -len("messi")].strip())
             emitir(f"if {condicion}:", numero, nivel)
             pila.append({"tipo": "si", "linea": numero, "sino": False})
+            bloque_vacio = True
+
+        elif palabra == "sino_ronaldo":
+            if not pila or pila[-1]["tipo"] != "si" or pila[-1]["sino"]:
+                raise SyntaxError(f"Línea {numero}: 'sino_ronaldo' sin un 'ronaldo' abierto")
+            if not re.search(r"\bmessi$", resto) or resto == "messi":
+                raise SyntaxError(f"Línea {numero}: se esperaba 'sino_ronaldo condición messi'")
+            if bloque_vacio:
+                emitir("pass", numero, nivel)
+            condicion = traducir_expresion(resto[: -len("messi")].strip())
+            emitir(f"elif {condicion}:", numero, nivel - 1)
             bloque_vacio = True
 
         elif palabra == "sino" and not resto:
@@ -139,6 +144,12 @@ def traducir(fuente: str) -> tuple[str, list[int]]:
             emitir(f"class {resto}:", numero, nivel)
             pila.append({"tipo": "clase", "linea": numero})
             bloque_vacio = True
+
+        elif palabra in ("tarjeta_roja", "tarjeta_amarilla") and not resto:
+            if not _dentro_de_ciclo(pila):
+                raise SyntaxError(f"Línea {numero}: '{palabra}' fuera de un ciclo")
+            emitir("break" if palabra == "tarjeta_roja" else "continue", numero, nivel)
+            bloque_vacio = False
 
         elif palabra == "modric":
             if resto:
