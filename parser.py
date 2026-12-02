@@ -1,5 +1,5 @@
 import ast as python_ast
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from lexer import Token
 
@@ -50,10 +50,28 @@ class BinaryOp:
     right: object
 
 
+@dataclass
+class ListLiteral:
+    elements: list
+
+
+@dataclass
+class Subscript:
+    target: object
+    index: object
+
+
 # Nodos de instrucciones
 @dataclass
 class Assign:
     target: object
+    expression: object
+
+
+@dataclass
+class AugAssign:
+    target: object
+    operator: str
     expression: object
 
 
@@ -63,10 +81,27 @@ class ExpressionStatement:
 
 
 @dataclass
+class Break:
+    pass
+
+
+@dataclass
+class Continue:
+    pass
+
+
+@dataclass
+class ElifBranch:
+    condition: object
+    body: list
+
+
+@dataclass
 class If:
     condition: object
     body: list
-    else_body: list
+    elifs: list = field(default_factory=list)
+    else_body: list = field(default_factory=list)
 
 
 @dataclass
@@ -188,16 +223,32 @@ class Parser:
             self.advance()
             expression = None if self.check("NEWLINE") else self.parse_expression()
             return Return(expression)
+        if self.check("BREAK"):
+            self.advance()
+            return Break()
+        if self.check("CONTINUE"):
+            self.advance()
+            return Continue()
 
         expression = self.parse_expression()
+
         if self.check("OP", "="):
             self.advance()
-            if not isinstance(expression, (Name, Attribute)):
+            if not isinstance(expression, (Name, Attribute, Subscript)):
                 token = self.current
                 raise SyntaxError(
                     f"Línea {token.line}: destino de asignación inválido"
                 )
             return Assign(expression, self.parse_expression())
+
+        if self.check("AUG_OP"):
+            operator = self.advance().value
+            if not isinstance(expression, (Name, Attribute, Subscript)):
+                token = self.current
+                raise SyntaxError(
+                    f"Línea {token.line}: destino de asignación inválido"
+                )
+            return AugAssign(expression, operator, self.parse_expression())
 
         return ExpressionStatement(expression)
 
@@ -207,14 +258,22 @@ class Parser:
         condition = self.parse_expression()
         self.expect("COLON")
         body = self.parse_block()
+        elifs = []
         else_body = []
+
+        while self.check("ELIF") and self.current.indentation == if_indentation:
+            self.advance()
+            elif_condition = self.parse_expression()
+            self.expect("COLON")
+            elif_body = self.parse_block()
+            elifs.append(ElifBranch(elif_condition, elif_body))
 
         if self.check("ELSE") and self.current.indentation == if_indentation:
             self.advance()
             self.expect("COLON")
             else_body = self.parse_block()
 
-        return If(condition, body, else_body)
+        return If(condition, body, elifs, else_body)
 
     def parse_while(self):
         self.expect("WHILE")
@@ -328,10 +387,25 @@ class Parser:
             elif self.check("DOT"):
                 self.advance()
                 expression = Attribute(expression, self.expect("NAME").value)
+            elif self.check("LBRACKET"):
+                self.advance()
+                index = self.parse_expression()
+                self.expect("RBRACKET")
+                expression = Subscript(expression, index)
             else:
                 return expression
 
     def parse_atom(self):
+        if self.check("LBRACKET"):
+            self.advance()
+            elements = []
+            if not self.check("RBRACKET"):
+                elements.append(self.parse_expression())
+                while self.check("COMMA"):
+                    self.advance()
+                    elements.append(self.parse_expression())
+            self.expect("RBRACKET")
+            return ListLiteral(elements)
         if self.check("NUMBER"):
             value = self.advance().value
             return Number(float(value) if "." in value else int(value))

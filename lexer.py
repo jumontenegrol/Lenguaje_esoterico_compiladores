@@ -14,9 +14,15 @@ TOKEN_PATTERN = re.compile(
     r'''(?P<STRING>"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')'''
     r"|(?P<NUMBER>\d+(?:\.\d+)?)"
     r"|(?P<NAME>[A-Za-z_][A-Za-z0-9_]*)"
+    # AUG_OP debe ir ANTES que OP: si no, "+=" se partiría en los tokens
+    # sueltos "+" y "=", ya que la alternación de regex prueba en orden y
+    # OP ya acepta "+" y "=" por separado.
+    r"|(?P<AUG_OP>\+=|-=|\*=|/=)"
     r"|(?P<OP>\*\*|//|==|!=|<=|>=|[+\-*/%<>=])"
     r"|(?P<LPAREN>\()"
     r"|(?P<RPAREN>\))"
+    r"|(?P<LBRACKET>\[)"
+    r"|(?P<RBRACKET>\])"
     r"|(?P<COMMA>,)"
     r"|(?P<COLON>:)"
     r"|(?P<DOT>\.)"
@@ -27,6 +33,7 @@ TOKEN_PATTERN = re.compile(
 
 KEYWORDS = {
     "if": "IF",
+    "elif": "ELIF",
     "else": "ELSE",
     "while": "WHILE",
     "for": "FOR",
@@ -34,6 +41,8 @@ KEYWORDS = {
     "def": "DEF",
     "class": "CLASS",
     "return": "RETURN",
+    "break": "BREAK",
+    "continue": "CONTINUE",
 }
 
 
