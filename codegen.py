@@ -1,18 +1,23 @@
 from parser import (
     Assign,
+    AugAssign,
     Attribute,
     BinaryOp,
     BooleanLiteral,
+    Break,
     Call,
     ClassDef,
+    Continue,
     ExpressionStatement,
     For,
     FunctionDef,
     If,
+    ListLiteral,
     Name,
     Number,
     Return,
     StringLiteral,
+    Subscript,
     UnaryOp,
     While,
 )
@@ -29,6 +34,11 @@ def generate_expression(expression) -> str:
         return expression.value
     if isinstance(expression, Attribute):
         return f"{generate_expression(expression.object)}.{expression.name}"
+    if isinstance(expression, ListLiteral):
+        elements = ", ".join(generate_expression(element) for element in expression.elements)
+        return f"[{elements}]"
+    if isinstance(expression, Subscript):
+        return f"{generate_expression(expression.target)}[{generate_expression(expression.index)}]"
     if isinstance(expression, Call):
         if isinstance(expression.function, Name) and expression.function.value == "print":
             function = "gritar"
@@ -59,6 +69,11 @@ def generate_statement(statement, level: int = 0) -> list[str]:
         target = generate_expression(statement.target)
         return [f"{indentation}neymar {target} = {value}"]
 
+    if isinstance(statement, AugAssign):
+        value = generate_expression(statement.expression)
+        target = generate_expression(statement.target)
+        return [f"{indentation}neymar {target} {statement.operator} {value}"]
+
     if isinstance(statement, ExpressionStatement):
         return [f"{indentation}{generate_expression(statement.expression)}"]
 
@@ -66,11 +81,22 @@ def generate_statement(statement, level: int = 0) -> list[str]:
         value = "" if statement.expression is None else " " + generate_expression(statement.expression)
         return [f"{indentation}modric{value}"]
 
+    if isinstance(statement, Break):
+        return [f"{indentation}tarjeta_roja"]
+
+    if isinstance(statement, Continue):
+        return [f"{indentation}tarjeta_amarilla"]
+
     if isinstance(statement, If):
         condition = generate_expression(statement.condition)
         lines = [f"{indentation}ronaldo {condition} messi"]
         for child in statement.body:
             lines.extend(generate_statement(child, level + 1))
+        for branch in statement.elifs:
+            branch_condition = generate_expression(branch.condition)
+            lines.append(f"{indentation}sino_ronaldo {branch_condition} messi")
+            for child in branch.body:
+                lines.extend(generate_statement(child, level + 1))
         if statement.else_body:
             lines.append(f"{indentation}sino")
             for child in statement.else_body:
