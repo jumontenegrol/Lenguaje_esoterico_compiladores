@@ -3,7 +3,8 @@ GUI en Streamlit para el transpilador de un subconjunto de Python
 a un lenguaje esotérico con temática de fútbol.
 
 Este archivo SOLO orquesta la interfaz. Toda la lógica de compilación
-(lexer.py, parser.py, codegen.py) se importa tal cual, sin modificarla.
+(lexer.py, parser.py, codegen.py) y de traducción inversa (ejecutar.py)
+se importa tal cual, sin modificarla.
 """
 
 import concurrent.futures
@@ -19,6 +20,7 @@ from string import Template
 import streamlit as st
 
 from codegen import generate
+from ejecutar import traducir
 from lexer import KEYWORDS, tokenize
 from parser import Assign, AugAssign, ClassDef, FunctionDef, Name, Parser
 
@@ -47,6 +49,7 @@ THEMES = {
         "num_c": "#A5D6FF", "num_bg": "rgba(57, 197, 207, 0.12)",
         "op_c": "#D2A8FF", "op_bg": "rgba(163, 113, 247, 0.12)",
         "ctrl_c": "#E3B341", "ctrl_bg": "rgba(210, 153, 34, 0.10)",
+        "accent_text": "#FFFFFF",
     },
     "Césped Táctico": {
         "bg": "#0B1914", "bg_elev": "#132620", "bg_elev2": "#1B3A2E",
@@ -58,6 +61,7 @@ THEMES = {
         "num_c": "#D7C27A", "num_bg": "rgba(227, 179, 65, 0.14)",
         "op_c": "#C9A6F2", "op_bg": "rgba(163, 113, 247, 0.14)",
         "ctrl_c": "#E3B341", "ctrl_bg": "rgba(227, 179, 65, 0.12)",
+        "accent_text": "#06110D",
     },
     "Pizarra Clásica": {
         "bg": "#FFFFFF", "bg_elev": "#F6F8FA", "bg_elev2": "#EDEFF2",
@@ -69,6 +73,7 @@ THEMES = {
         "num_c": "#0E7C86", "num_bg": "rgba(13, 148, 136, 0.08)",
         "op_c": "#6A3FC2", "op_bg": "rgba(124, 58, 237, 0.08)",
         "ctrl_c": "#9A6700", "ctrl_bg": "rgba(154, 103, 0, 0.08)",
+        "accent_text": "#FFFFFF",
     },
 }
 
@@ -86,6 +91,10 @@ with st.sidebar:
 
 TEMA = THEMES[st.session_state.tema]
 
+# CSS: además del estilo propio de la app, sobreescribe explícitamente los
+# widgets nativos de Streamlit (que por config.toml heredan el tema oscuro
+# base) usando los data-testid reales de esta versión, para que los 3 temas
+# se vean 100% legibles en texto, selects, tabs, botones, código y JSON.
 CSS_TEMPLATE = Template("""
 <style>
 * {
@@ -103,6 +112,29 @@ CSS_TEMPLATE = Template("""
     padding-bottom: 2rem;
     max-width: 1400px;
 }
+
+/* Texto general de Streamlit (párrafos, captions, labels, encabezados) */
+[data-testid="stMarkdownContainer"] p,
+[data-testid="stMarkdownContainer"] li,
+[data-testid="stMarkdownContainer"] span,
+[data-testid="stWidgetLabel"] p,
+[data-testid="stCheckbox"] p,
+[data-testid="stHeading"] h1,
+[data-testid="stHeading"] h2,
+[data-testid="stHeading"] h3 {
+    color: $text !important;
+}
+[data-testid="stCaptionContainer"] p {
+    color: $text_muted !important;
+}
+[data-testid="stAlertContentInfo"] p,
+[data-testid="stAlertContentWarning"] p,
+[data-testid="stAlertContentInfo"],
+[data-testid="stAlertContentWarning"] {
+    color: $text !important;
+}
+
+/* Editor de código */
 .stTextArea textarea {
     font-family: "Fira Code", "Cascadia Code", "Consolas", monospace !important;
     font-size: 0.87rem !important;
@@ -124,6 +156,114 @@ h1 {
     font-weight: 600 !important;
     margin-bottom: 0.1rem !important;
 }
+
+/* Selectbox / Multiselect (incluye el menú desplegable, que Streamlit
+   renderiza en un portal aparte con data-testid="stSelectboxVirtualDropdown") */
+[data-testid="stSelectbox"] input,
+[data-testid="stMultiSelect"] input {
+    color: $text !important;
+}
+[data-testid="stSelectbox"] > div > div,
+[data-testid="stMultiSelect"] > div > div,
+[data-testid="stMultiSelectTagsContainer"] {
+    background-color: $bg_elev !important;
+    border-color: $border !important;
+}
+[data-testid="stSelectboxVirtualDropdown"] {
+    background-color: $bg_elev !important;
+    border: 1px solid $border !important;
+}
+[data-testid="stSelectboxVirtualDropdown"] [role="listbox"],
+[data-testid="stSelectboxVirtualDropdown"] [role="option"] {
+    background-color: $bg_elev !important;
+    color: $text !important;
+}
+[data-testid="stSelectboxVirtualDropdown"] [role="option"][aria-selected="true"],
+[data-testid="stSelectboxVirtualDropdown"] [role="option"]:hover {
+    background-color: $bg_elev2 !important;
+}
+
+/* Popover (botón "Cargar archivo .py" y su contenido) */
+[data-testid="stPopoverBody"] {
+    background-color: $bg_elev !important;
+    border: 1px solid $border !important;
+}
+
+/* Pestañas */
+[data-testid="stTab"] p {
+    color: $text_muted !important;
+}
+[data-testid="stTab"][aria-selected="true"] p {
+    color: $accent !important;
+}
+
+/* Botones */
+button[kind="secondary"] {
+    background-color: $bg_elev !important;
+    color: $text !important;
+    border: 1px solid $border !important;
+}
+button[kind="primary"] {
+    background-color: $accent !important;
+    color: $accent_text !important;
+    border: 1px solid $accent !important;
+}
+.stButton button, .stDownloadButton button {
+    transition: all 0.2s ease;
+    border-radius: 6px;
+}
+
+/* Bloques de código (st.code) */
+[data-testid="stCode"] pre,
+[data-testid="stCode"] pre div,
+[data-testid="stCode"] code,
+[data-testid="stCode"] code * {
+    background-color: $bg_elev !important;
+    color: $text !important;
+}
+
+/* JSON (st.json) */
+[data-testid="stJson"] .react-json-view,
+[data-testid="stJson"] .react-json-view * {
+    background-color: $bg_elev !important;
+    color: $text !important;
+}
+
+/* Tablas HTML propias (reemplazan a st.dataframe, que usa un <canvas>
+   que ignora el CSS y siempre se ve con la paleta oscura de config.toml) */
+.tabla-html-wrap {
+    max-height: 420px;
+    overflow-y: auto;
+    border: 1px solid $border;
+    border-radius: 6px;
+}
+table.tabla-html {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: "Fira Code", Consolas, monospace;
+    font-size: 0.8rem;
+    color: $text;
+}
+table.tabla-html thead th {
+    position: sticky;
+    top: 0;
+    background: $bg_elev2;
+    color: $text;
+    text-align: left;
+    padding: 0.4rem 0.6rem;
+    border-bottom: 1px solid $border;
+}
+table.tabla-html tbody td {
+    padding: 0.35rem 0.6rem;
+    border-bottom: 1px solid $border;
+    color: $text;
+    background: $bg_elev;
+}
+table.tabla-html tbody tr:hover td {
+    background: $bg_elev2;
+}
+
+/* Barra de estado del pipeline */
 .pipeline-bar {
     display: flex;
     align-items: center;
@@ -154,6 +294,8 @@ h1 {
 .pipeline-sep {
     color: $text_muted;
 }
+
+/* Flujo de tokens (chips) */
 .token-stream {
     background: $bg_elev;
     border: 1px solid $border;
@@ -161,7 +303,8 @@ h1 {
     padding: 0.75rem 1rem;
     font-family: "Fira Code", Consolas, monospace;
     font-size: 0.78rem;
-    overflow-x: auto;
+    max-height: 420px;
+    overflow-y: auto;
 }
 .token-line {
     display: flex;
@@ -224,6 +367,8 @@ h1 {
 .error-box b {
     color: $danger;
 }
+
+/* Consola de ejecución: look de terminal, intencionalmente ajeno al tema */
 .terminal-output {
     background: #05070A;
     color: #7EE787;
@@ -235,6 +380,8 @@ h1 {
     white-space: pre-wrap;
     min-height: 120px;
 }
+
+/* Marcador del compilador */
 .marcador-tarjeta {
     border: 1px solid $border;
     background: $bg_elev;
@@ -253,10 +400,6 @@ h1 {
     color: $text_muted;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-}
-.stButton button, .stDownloadButton button {
-    transition: all 0.2s ease;
-    border-radius: 6px;
 }
 </style>
 """)
@@ -337,6 +480,11 @@ if "editor_python" not in st.session_state:
 
 if "ultimo_archivo_subido" not in st.session_state:
     st.session_state.ultimo_archivo_subido = None
+
+# Resultados que deben sobrevivir a un cambio de pestaña o de tema.
+for _clave in ("salida_ejecucion", "error_ejecucion", "traduccion_resultado", "traduccion_error"):
+    if _clave not in st.session_state:
+        st.session_state[_clave] = None
 
 
 def cargar_ejemplo():
@@ -445,7 +593,9 @@ def render_barra_pipeline(resultado: dict) -> None:
 
 
 def ejecutar_paso_a_paso(resultado: dict) -> None:
-    """Anima la compilación fase por fase, pensado para grabar la demo."""
+    """Anima la compilación fase por fase, pensado para grabar la demo.
+    No repite el código generado (ya es visible en el panel derecho);
+    solo resume cuántos tokens/sentencias se produjeron en cada fase."""
     with st.status("Ejecutando el pipeline paso a paso…", expanded=True) as estado:
         st.write("**1. Análisis léxico**")
         time.sleep(0.35)
@@ -471,7 +621,8 @@ def ejecutar_paso_a_paso(resultado: dict) -> None:
             st.write(f"Detenido: {resultado['error']}")
             estado.update(label="Compilación detenida — generación de código", state="error")
             return
-        st.code(resultado["codigo"], language="python")
+        lineas_generadas = resultado["codigo"].count("\n") + 1
+        st.write(f"{lineas_generadas} líneas de Fútbol-Lang generadas (ver panel de salida).")
         estado.update(label="Pipeline completo", state="complete")
 
 
@@ -514,6 +665,29 @@ def render_flujo_tokens(tokens: list) -> None:
         )
 
     st.markdown(f'<div class="token-stream">{"".join(filas_html)}</div>', unsafe_allow_html=True)
+
+
+def render_tabla_html(filas: list[dict], max_height: int = 400) -> None:
+    """Tabla HTML propia (en vez de st.dataframe, que dibuja en un <canvas>
+    y por eso ignora el CSS del tema y siempre se ve con la paleta oscura
+    base de config.toml). Responde al 100% a los 3 temas."""
+    if not filas:
+        st.caption("Sin datos para mostrar.")
+        return
+
+    columnas = list(filas[0].keys())
+    encabezado = "".join(f"<th>{html.escape(str(c))}</th>" for c in columnas)
+    filas_html = []
+    for fila in filas:
+        celdas = "".join(f"<td>{html.escape(str(fila.get(c, '')))}</td>" for c in columnas)
+        filas_html.append(f"<tr>{celdas}</tr>")
+
+    tabla = (
+        f'<div class="tabla-html-wrap" style="max-height:{max_height}px;">'
+        f'<table class="tabla-html"><thead><tr>{encabezado}</tr></thead>'
+        f'<tbody>{"".join(filas_html)}</tbody></table></div>'
+    )
+    st.markdown(tabla, unsafe_allow_html=True)
 
 
 def extraer_simbolos(programa: list) -> list[dict]:
@@ -745,7 +919,7 @@ st.divider()
 
 if modo == "Python → Esotérico":
 
-    col_sel, col_upload = st.columns([3, 1])
+    col_sel, col_restaurar, col_upload = st.columns([3, 1.2, 1])
     with col_sel:
         st.selectbox(
             "Ejemplo",
@@ -754,6 +928,11 @@ if modo == "Python → Esotérico":
             on_change=cargar_ejemplo,
             label_visibility="collapsed",
         )
+    with col_restaurar:
+        if st.button("Restaurar ejemplo", width="stretch"):
+            # Recarga el contenido del ejemplo seleccionado aunque el editor
+            # ya se haya modificado o se haya subido otro archivo encima.
+            cargar_ejemplo()
     with col_upload:
         with st.popover("Cargar archivo .py", width="stretch"):
             archivo_subido = st.file_uploader("Selecciona un archivo", type=["py", "txt"])
@@ -777,13 +956,19 @@ if modo == "Python → Esotérico":
         )
         col_btn_1, col_btn_2 = st.columns(2)
         with col_btn_1:
-            st.button("Compilar", type="primary", width="stretch")
+            compilar_clic = st.button("Compilar", type="primary", width="stretch")
         with col_btn_2:
             paso_a_paso_clic = st.button("Paso a paso", width="stretch")
 
     # Compilación reactiva: se recalcula con cada cambio; los botones sirven
-    # para disparar explícitamente un rerun o la animación durante la demo.
+    # para disparar feedback explícito (toast) o la animación durante la demo.
     resultado = compilar(codigo_fuente)
+
+    if compilar_clic:
+        if resultado["error"]:
+            st.toast(f"Error en fase: {resultado['fase_error']}")
+        else:
+            st.toast("Compilado correctamente")
 
     with columna_salida:
         st.subheader("Código generado (Fútbol-Lang)")
@@ -922,10 +1107,10 @@ if modo == "Python → Esotérico":
             with vista_tabla:
                 col_a, col_b = st.columns([3, 1])
                 with col_a:
-                    st.dataframe(filas, width="stretch", height=400, hide_index=True)
+                    render_tabla_html(filas, max_height=400)
                 with col_b:
                     st.markdown("**Resumen por tipo**")
-                    st.dataframe(resumen, width="stretch", height=400, hide_index=True)
+                    render_tabla_html(resumen, max_height=400)
 
     with tab_ast:
         if resultado["ast"] is None:
@@ -958,7 +1143,7 @@ if modo == "Python → Esotérico":
             with sub_simbolos:
                 simbolos = extraer_simbolos(programa)
                 if simbolos:
-                    st.dataframe(simbolos, width="stretch", hide_index=True)
+                    render_tabla_html(simbolos, max_height=420)
                 else:
                     st.info("No se detectaron declaraciones de clases, funciones o variables.")
 
@@ -973,12 +1158,17 @@ if modo == "Python → Esotérico":
         )
         if st.button("Ejecutar Python (ver salida)"):
             salida, error_exec = ejecutar_con_limite(codigo_fuente)
-            if error_exec:
+            st.session_state["salida_ejecucion"] = salida
+            st.session_state["error_ejecucion"] = error_exec
+
+        if st.session_state["salida_ejecucion"] is not None or st.session_state["error_ejecucion"]:
+            if st.session_state["error_ejecucion"]:
                 st.markdown(
-                    f'<div class="error-box"><b>Error de ejecución:</b> {html.escape(error_exec)}</div>',
+                    f'<div class="error-box"><b>Error de ejecución:</b> '
+                    f'{html.escape(st.session_state["error_ejecucion"])}</div>',
                     unsafe_allow_html=True,
                 )
-            texto_terminal = salida if salida else "(sin salida impresa por consola)"
+            texto_terminal = st.session_state["salida_ejecucion"] or "(sin salida impresa por consola)"
             st.markdown(
                 f'<div class="terminal-output">{html.escape(texto_terminal)}</div>',
                 unsafe_allow_html=True,
@@ -986,22 +1176,18 @@ if modo == "Python → Esotérico":
 
     with tab_guia:
         st.caption("Equivalencia entre la sintaxis de Python aceptada y el lenguaje esotérico de fútbol.")
-        st.dataframe(
+        render_tabla_html(
             [{"Python": py, "Esotérico": eso} for py, eso in GUIA_SINTAXIS],
-            width="stretch",
-            hide_index=True,
+            max_height=420,
         )
 
 # ---------------------------------------------------------------------------
-# MODO 2: Esotérico → Python (placeholder para el compañero)
+# MODO 2: Esotérico → Python (usa ejecutar.py, hecho por el compañero)
 # ---------------------------------------------------------------------------
 
 else:
-    st.subheader("Traductor inverso (pendiente)")
-    st.info(
-        "Esta pestaña está preparada para conectar la función del traductor inverso "
-        "que desarrollará tu compañero de equipo."
-    )
+    st.subheader("Traductor inverso")
+    st.caption("Traduce lenguaje esotérico de fútbol a Python usando `ejecutar.traducir`.")
 
     codigo_esoterico = st.text_area(
         "Código fuente (esotérico)",
@@ -1011,22 +1197,18 @@ else:
 
     if st.button("Traducir a Python", type="primary"):
         try:
-            # PUNTO DE INTEGRACIÓN:
-            # Importa y llama aquí la función real cuando esté lista, por ejemplo:
-            #
-            #   from reverse_codegen import reverse_transpile
-            #   resultado_reverso = reverse_transpile(codigo_esoterico)
-            #
-            from reverse_codegen import reverse_transpile  # noqa: F401 (placeholder)
+            codigo_py, _mapa_lineas = traducir(codigo_esoterico)
+            st.session_state["traduccion_resultado"] = codigo_py
+            st.session_state["traduccion_error"] = None
+        except SyntaxError as error:
+            st.session_state["traduccion_resultado"] = None
+            st.session_state["traduccion_error"] = str(error)
 
-            resultado_reverso = reverse_transpile(codigo_esoterico)
-            st.code(resultado_reverso, language="python")
-        except ModuleNotFoundError:
-            st.warning(
-                "Aún no existe `reverse_codegen.py` con la función `reverse_transpile(code)`. "
-                "Cuando tu compañero la termine, debe crear ese módulo (o ajustar el import de arriba) "
-                "con una función que reciba el código esotérico como string y retorne el código Python "
-                "equivalente como string."
-            )
-        except Exception as error:  # noqa: BLE001
-            st.error(f"Error al ejecutar el traductor inverso: {error}")
+    if st.session_state["traduccion_error"]:
+        st.markdown(
+            f'<div class="error-box"><b>Error de traducción:</b> '
+            f'{html.escape(st.session_state["traduccion_error"])}</div>',
+            unsafe_allow_html=True,
+        )
+    if st.session_state["traduccion_resultado"]:
+        st.code(st.session_state["traduccion_resultado"], language="python")
